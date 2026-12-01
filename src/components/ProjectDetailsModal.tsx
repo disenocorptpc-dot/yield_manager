@@ -19,6 +19,7 @@ interface ProjectDetailsModalProps {
   onClose: () => void;
   onUpdateProject: (p: Project) => void;
   onDeleteProject: (id: string) => void;
+  onDeliverToResguardo?: (p: Project) => Promise<void>;
   onEdit: () => void;
 }
 
@@ -27,6 +28,7 @@ export default function ProjectDetailsModal({
   onClose,
   onUpdateProject,
   onDeleteProject,
+  onDeliverToResguardo,
   onEdit,
 }: ProjectDetailsModalProps) {
   const [editingPhaseId, setEditingPhaseId] = useState<string | null>(null);
@@ -79,7 +81,12 @@ export default function ProjectDetailsModal({
     onUpdateProject({ ...project, prerequisites: updatedReqs });
   };
 
-  const markDelivered = () => {
+  const markDelivered = async () => {
+    if (onDeliverToResguardo) {
+      await onDeliverToResguardo(project);
+      onClose();
+      return;
+    }
     const allDone = project.phases.map((p) => ({ ...p, status: 'Terminada' as const }));
     onUpdateProject({
       ...project,
@@ -355,7 +362,7 @@ export default function ProjectDetailsModal({
                   onClick={markDelivered}
                   className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-bold text-xs flex items-center justify-center gap-2 transition-all"
                 >
-                  <PackageCheck className="w-4 h-4" /> Marcar como Entregado (Mover a Historial)
+                  <PackageCheck className="w-4 h-4" /> Entregar y pasar a Resguardo 3D
                 </button>
               ) : (
                 <button

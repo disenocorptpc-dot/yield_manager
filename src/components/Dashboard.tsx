@@ -24,6 +24,7 @@ interface DashboardProps {
   onCreateProject: (project: Project) => Promise<void>;
   onUpdateProject: (project: Project) => Promise<void>;
   onDeleteProject: (id: string) => Promise<void>;
+  onDeliverToResguardo: (project: Project) => Promise<void>;
 }
 
 function urgencyLabel(dueDate: string): { label: string; urgent: boolean } {
@@ -40,6 +41,7 @@ export default function Dashboard({
   onCreateProject,
   onUpdateProject,
   onDeleteProject,
+  onDeliverToResguardo,
 }: DashboardProps) {
   const [activeTab, setActiveTab] = useState<'kanban' | 'gantt' | 'recursos' | 'historial'>('kanban');
   const [search, setSearch] = useState('');
@@ -130,13 +132,7 @@ export default function Dashboard({
   };
 
   const handleQuickDeliver = async (proj: Project) => {
-    const allDone = proj.phases.map((ph) => ({ ...ph, status: 'Terminada' as const }));
-    await onUpdateProject({
-      ...proj,
-      lifecycle: 'Entregado',
-      deliveredAt: todayIso(),
-      phases: allDone,
-    });
+    await onDeliverToResguardo(proj);
   };
 
   const handleReactivate = async (proj: Project) => {
@@ -458,6 +454,7 @@ export default function Dashboard({
             await onDeleteProject(id);
             setSelectedProjectId(null);
           }}
+          onDeliverToResguardo={onDeliverToResguardo}
           onEdit={() => openEditProject(selectedProject.id)}
         />
       )}

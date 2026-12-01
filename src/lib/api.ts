@@ -1,4 +1,4 @@
-import type { Project } from '../types';
+import type { Piece, Project } from '../types';
 import { normalizeProject } from './yieldLogic';
 
 const TOKEN_KEY = 'yield_token';
@@ -112,4 +112,95 @@ export async function clearAllProjectsApi(): Promise<void> {
   if (!res.ok || !data.success) {
     throw new Error(data.error || 'No se pudo limpiar la base');
   }
+}
+
+// ── Resguardo 3D (Pieces & Binary Images) ──────────────────────────────────
+
+export function normalizePiece(raw: any): Piece {
+  const loc = String(raw.location || '');
+  let status: Piece['status'] = raw.status;
+  if (!status) {
+    const l = loc.toLowerCase();
+    if (l.includes('taller')) status = 'taller';
+    else if (l.includes('solulogis') || l.includes('bodega') || l.includes('almac') || !l) status = 'almacen';
+    else status = 'propiedad';
+  }
+  return {
+    id: raw.id || `SC-${Date.now()}`,
+    warehouseId: raw.warehouseId || 'Sin ID',
+    name: raw.name || 'Sin nombre',
+    imageId: raw.imageId || '',
+    status,
+    location: loc || (status === 'almacen' ? 'SOLULOGIS' : status === 'taller' ? 'Taller' : 'Propiedad'),
+    property: raw.property || '',
+    projectId: raw.projectId || '',
+    category: raw.category || 'General',
+    dimensions: raw.dimensions || '',
+    weight: raw.weight || '',
+    quantity: raw.quantity || '1 pza',
+    modelUrl: raw.modelUrl || '',
+    dates: raw.dates || { repair: '', workshopReq: '', warehouseRet: '', propertyDue: '' },
+    history: Array.isArray(raw.history) ? raw.history : [],
+    updatedAt: raw.updatedAt || '',
+    updatedBy: raw.updatedBy || '',
+  };
+}
+
+export function getPieceImageUrl(imageId?: string): string {
+  if (!imageId) return '';
+  if (imageId.startsWith('data:image/') || imageId.startsWith('http')) return imageId;
+  return `/api/piece-image?id=${encodeURIComponent(imageId)}`;
+}
+
+export async function fetchPiecesApi(): Promise<Piece[]> {
+  const res = await fetch('/api/pieces', { headers: authHeaders() });
+  if (res.status === 401) {
+    clearSession();
+    throw new Error('SESSION_EXPIRED');
+  }
+  if (!res.ok) throw new Error(`Error al leer resguardo (${res.status})`);
+  const data = await res.json();
+  return Array.isArray(data) ? data.map(normalizePiece) : [];
+}
+
+export async function createPieceApi(piece: Piece): Promise<Piece> {
+  const res = await fetch('/api/pieces', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ piece: { ...piece, updatedBy: getStoredUser() } }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo crear la pieza');
+  return normalizePiece(data.piece);
+}
+
+export async function updatePieceApi(piece: Piece): Promise<Piece> {
+  const res = await fetch(`/api/pieces/${encodeURIComponent(piece.id)}`, {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify({ piece: { ...piece, updatedBy: getStoredUser() } }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo actualizar la pieza');
+  return normalizePiece(data.piece);
+}
+
+export async function deletePieceApi(id: string): Promise<void> {
+  const res = await fetch(`/api/pieces/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo eliminar la pieza');
+}
+
+export async function uploadPieceImageApi(id: string, base64: string): Promise<string> {
+  const res = await fetch('/api/piece-image', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ id, base64 }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo subir la imagen');
+  return id;
 }

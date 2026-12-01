@@ -94,3 +94,58 @@ export interface Project {
   phases: Phase[];
   prerequisites: Prerequisite[];
 }
+
+export type PieceStatus = 'almacen' | 'taller' | 'propiedad';
+
+export const PIECE_STATUS_LABELS: Record<PieceStatus, string> = {
+  almacen: 'Almacén SOLULOGIS',
+  taller: 'En Taller',
+  propiedad: 'En Propiedad',
+};
+
+export const RESGUARDO_CATEGORIES = [
+  'Villa Navideña',
+  'Halloween',
+  'Pascua',
+  'San Patricio',
+  'San Valentín',
+  'Super Bowl',
+  'Vaca Loca',
+  'General',
+] as const;
+
+export interface PieceMovement {
+  type: 'new' | 'move' | 'note';
+  from?: string;
+  to?: string;
+  location?: string;
+  person: string;
+  date: string;
+  notes?: string;
+  text?: string;
+}
+
+export interface Piece {
+  id: string;
+  warehouseId: string;
+  name: string;
+  imageId?: string;
+  status: PieceStatus;
+  location: string;
+  property?: string;
+  projectId?: string;
+  category: string;
+  dimensions?: string;
+  weight?: string;
+  quantity?: string;
+  modelUrl?: string;
+  dates?: {
+    repair?: string;
+    workshopReq?: string;
+    warehouseRet?: string;
+    propertyDue?: string;
+  };
+  history: PieceMovement[];
+  updatedAt?: string;
+  updatedBy?: string;
+}

@@ -4,6 +4,7 @@ export interface Env {
   DB: any;
   MASTER_PASSWORD?: string;
   AUTH_SECRET?: string;
+  MCP_TOKEN?: string;
 }
 
 export interface CfContext {
@@ -65,6 +66,23 @@ export async function verifySessionToken(request: Request, env: Env): Promise<bo
   return sig === expected;
 }
 
+export async function verifyMcpAuth(request: Request, env: Env): Promise<boolean> {
+  if (await verifySessionToken(request, env)) return true;
+
+  const url = new URL(request.url);
+  const authHeader = request.headers.get('Authorization') || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const queryToken = url.searchParams.get('token')?.trim() || '';
+  const headerToken = request.headers.get('X-MCP-Token')?.trim() || '';
+  const candidate = bearer || headerToken || queryToken;
+  if (!candidate) return false;
+
+  const configuredMcp = env.MCP_TOKEN?.trim();
+  if (configuredMcp && candidate === configuredMcp) return true;
+  if (isValidPassword(candidate, env)) return true;
+  return false;
+}
+
 export async function ensureProjectsTable(db: any): Promise<void> {
   await db
     .prepare(
@@ -76,12 +94,35 @@ export async function ensureProjectsTable(db: any): Promise<void> {
     .run();
 }
 
-export function jsonResponse(body: unknown, status = 200): Response {
+export async function ensurePiecesTable(db: any): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS pieces (
+        id TEXT PRIMARY KEY,
+        data TEXT NOT NULL
+      )`
+    )
+    .run();
+}
+
+export async function ensureImagesTable(db: any): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS piece_images (
+        id TEXT PRIMARY KEY,
+        data TEXT NOT NULL
+      )`
+    )
+    .run();
+}
+
+export function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
+      ...extraHeaders,
     },
   });
 }
