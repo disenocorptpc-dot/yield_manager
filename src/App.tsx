@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  RefreshCw, BarChart3, LogOut, CheckCircle2, AlertCircle, Plug, Layers, Warehouse
+  RefreshCw, BarChart3, LogOut, CheckCircle2, AlertCircle, Plug, Layers, Warehouse, Users
 } from 'lucide-react';
 import type { Piece, Project } from './types';
 import {
@@ -11,6 +11,7 @@ import {
   deleteProjectApi,
   fetchPiecesApi,
   fetchProjectsApi,
+  getStoredRole,
   getStoredToken,
   getStoredUser,
   updatePieceApi,
@@ -24,6 +25,7 @@ import ResguardoView from './components/ResguardoView';
 import LoginPanel from './components/LoginPanel';
 import ReportModal from './components/ReportModal';
 import McpConnectModal from './components/McpConnectModal';
+import UsersModal from './components/UsersModal';
 import { TpcMonogram } from './components/TpcBrand';
 
 function App() {
@@ -33,10 +35,12 @@ function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [checkingAuth, setCheckingAuth] = useState<boolean>(true);
   const [currentUser, setCurrentUser] = useState<string>(getStoredUser());
+  const [userRole, setUserRole] = useState<'admin' | 'member'>(getStoredRole());
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string>('');
   const [showReport, setShowReport] = useState<boolean>(false);
   const [showMcp, setShowMcp] = useState<boolean>(false);
+  const [showUsers, setShowUsers] = useState<boolean>(false);
 
   useEffect(() => {
     const init = async () => {
@@ -44,10 +48,11 @@ function App() {
         setCheckingAuth(false);
         return;
       }
-      const valid = await verifySessionApi();
-      if (valid) {
+      const res = await verifySessionApi();
+      if (res.ok) {
         setIsAuthenticated(true);
-        setCurrentUser(getStoredUser());
+        setCurrentUser(res.email || getStoredUser());
+        setUserRole(res.role || getStoredRole());
       } else {
         clearSession();
       }
@@ -223,6 +228,7 @@ function App() {
 
   const handleLogin = (userName: string) => {
     setCurrentUser(userName);
+    setUserRole(getStoredRole());
     setIsAuthenticated(true);
   };
 
@@ -317,6 +323,17 @@ function App() {
             )}
           </button>
 
+          {userRole === 'admin' && (
+            <button
+              type="button"
+              onClick={() => setShowUsers(true)}
+              title="Administrar accesos del equipo"
+              className="px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-semibold text-xs flex items-center gap-1.5 transition-all"
+            >
+              <Users className="w-3.5 h-3.5 text-cyan-400" /> Usuarios
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowMcp(true)}
@@ -365,6 +382,7 @@ function App() {
 
       {showReport && <ReportModal projects={projects} onClose={() => setShowReport(false)} />}
       {showMcp && <McpConnectModal onClose={() => setShowMcp(false)} />}
+      {showUsers && <UsersModal currentUserEmail={currentUser} onClose={() => setShowUsers(false)} />}
     </div>
   );
 }

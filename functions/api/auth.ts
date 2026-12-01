@@ -1,10 +1,19 @@
-import { CfContext, createSessionToken, isValidPassword, jsonResponse, verifySessionToken } from './_auth';
+import {
+  CfContext,
+  createSessionToken,
+  ensureUsersTable,
+  getSessionInfo,
+  isValidMasterPassword,
+  jsonResponse,
+  verifyPasswordHash,
+} from './_auth';
 
 const ALLOWED_DOMAINS = ['@thepalacecompany.com', '@palaceresorts.com'];
 
 export async function onRequestGet(context: CfContext) {
-  const valid = await verifySessionToken(context.request, context.env);
-  return jsonResponse({ authenticated: valid }, valid ? 200 : 401);
+  const session = await getSessionInfo(context.request, context.env);
+  if (!session) return jsonResponse({ authenticated: false }, 401);
+  return jsonResponse({ authenticated: true, email: session.email, role: session.role });
 }
 
 export async function onRequestPost(context: CfContext) {
@@ -12,36 +21,72 @@ export async function onRequestPost(context: CfContext) {
     const body = (await context.request.json()) as {
       email?: string;
       password?: string;
-      userName?: string;
     };
 
     const email = (body?.email || '').trim().toLowerCase();
     const password = (body?.password || '').trim();
 
-    if (email) {
-      const domainOk = ALLOWED_DOMAINS.some((d) => email.endsWith(d)) && email.indexOf('@') > 0;
-      if (!domainOk) {
+    if (!email || !password) {
+      return jsonResponse({ success: false, error: 'Ingresa correo y contraseña.' }, 400);
+    }
+
+    const domainOk = ALLOWED_DOMAINS.some((d) => email.endsWith(d)) && email.indexOf('@') > 0;
+    if (!domainOk) {
+      return jsonResponse(
+        { success: false, error: 'Usa tu correo corporativo (@thepalacecompany.com).' },
+        400
+      );
+    }
+
+    await ensureUsersTable(context.env.DB);
+    const countRow = await context.env.DB.prepare('SELECT COUNT(*) as total FROM users').first();
+    const totalUsers = Number(countRow?.total || 0);
+
+    // If users exist in D1, strictly authenticate against registered users
+    if (totalUsers > 0) {
+      const user = await context.env.DB.prepare(
+        'SELECT email, name, role, password_hash FROM users WHERE email = ?'
+      )
+        .bind(email)
+        .first();
+
+      if (!user) {
         return jsonResponse(
-          { success: false, error: 'Usa tu correo corporativo (@thepalacecompany.com)' },
-          400
+          { success: false, error: 'Usuario no registrado. Pide acceso al administrador.' },
+          401
         );
       }
+
+      const ok = await verifyPasswordHash(password, String(user.password_hash));
+      if (!ok) {
+        return jsonResponse({ success: false, error: 'Contraseña incorrecta.' }, 401);
+      }
+
+      const role = user.role === 'admin' ? 'admin' : 'member';
+      const token = await createSessionToken(context.env, user.email, role);
+      return jsonResponse({
+        success: true,
+        token,
+        userName: user.email,
+        displayName: user.name,
+        role,
+      });
     }
 
-    if (!isValidPassword(password, context.env)) {
-      return jsonResponse({ success: false, error: 'Contraseña incorrecta' }, 401);
+    // Bootstrap mode (0 users registered yet)
+    if (!isValidMasterPassword(password, context.env)) {
+      return jsonResponse({ success: false, error: 'Contraseña incorrecta.' }, 401);
     }
 
-    const rawLabel = email ? email.split('@')[0] : body?.userName || 'equipo3d';
-    const userName = rawLabel.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 32) || 'equipo3d';
-    const token = await createSessionToken(context.env, userName);
-
+    const token = await createSessionToken(context.env, email, 'admin');
     return jsonResponse({
       success: true,
       token,
-      userName: email || userName,
+      userName: email,
+      displayName: email.split('@')[0],
+      role: 'admin',
     });
   } catch (error: any) {
-    return jsonResponse({ success: false, error: error?.message || 'Error de autenticación' }, 400);
+    return jsonResponse({ success: false, error: error?.message || 'Error de autenticación' }, 500);
   }
 }
