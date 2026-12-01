@@ -3,7 +3,7 @@ import {
   Search, Plus, Warehouse, Wrench, Building2, Package, ArrowRightLeft,
   X, ImagePlus, Trash2, Calendar, ExternalLink, Clock, AlertTriangle, CheckCircle2
 } from 'lucide-react';
-import { format, parseISO } from 'date-fns';
+import { differenceInCalendarDays, format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import {
   PALACE_PROPERTIES,
@@ -133,6 +133,8 @@ export default function ResguardoView({
               const imgUrl = getPieceImageUrl(piece.imageId);
               const today = todayIso();
               const hasRepairDue = piece.dates?.repair && piece.dates.repair <= today;
+              const propDue = piece.dates?.propertyDue;
+              const dueDays = propDue ? differenceInCalendarDays(parseISO(propDue), parseISO(today)) : null;
               const lastNote = [...(piece.history || [])].reverse().find((h) => h.text || h.notes);
 
               return (
@@ -159,6 +161,26 @@ export default function ResguardoView({
                     >
                       {PIECE_STATUS_LABELS[piece.status]}
                     </span>
+                    {dueDays !== null && (
+                      <span
+                        className={`absolute top-2.5 right-2.5 text-[9px] font-bold px-2 py-0.5 rounded-md border backdrop-blur-md flex items-center gap-1 ${
+                          dueDays < 0
+                            ? 'bg-red-500/85 text-white border-red-400'
+                            : dueDays <= 3
+                            ? 'bg-amber-500/85 text-slate-950 border-amber-300'
+                            : 'bg-black/70 text-slate-200 border-white/15'
+                        }`}
+                      >
+                        <Calendar className="w-2.5 h-2.5" />
+                        {dueDays < 0
+                          ? `Vencida ${Math.abs(dueDays)}d`
+                          : dueDays === 0
+                          ? 'Entrega HOY'
+                          : dueDays === 1
+                          ? 'Entrega mañana'
+                          : `Entrega ${format(parseISO(propDue!), 'd MMM', { locale: es })}`}
+                      </span>
+                    )}
                     {hasRepairDue && (
                       <span className="absolute bottom-2 right-2 text-[9px] font-bold px-2 py-0.5 rounded bg-red-500/90 text-white flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3" /> Reparación
@@ -282,55 +304,82 @@ function PieceDetailModal({ piece, onClose, onSave, onDelete }: PieceDetailModal
     reader.readAsDataURL(file);
   };
 
+  const buildUnifiedPiece = async (): Promise<Piece> => {
+    const id = piece?.id || `SC-${Date.now()}`;
+    let finalImgId = imageId;
+    if (pendingBase64) {
+      finalImgId = `${id}_img`;
+      await uploadPieceImageApi(finalImgId, pendingBase64);
+    }
+    const now = new Date().toISOString();
+    const user = getStoredUser();
+
+    const targetStatus: PieceStatus = isNew ? status : moveTo;
+    const assignedProp = targetStatus === 'almacen' ? '' : moveProperty;
+    const loc =
+      targetStatus === 'almacen'
+        ? 'SOLULOGIS'
+        : targetStatus === 'taller'
+        ? assignedProp
+          ? `Taller (${assignedProp})`
+          : 'Taller'
+        : assignedProp || 'Propiedad';
+
+    let nextHistory = piece?.history
+      ? [...piece.history]
+      : [{ type: 'new' as const, person: user, date: now, notes: `Alta en ${PIECE_STATUS_LABELS[targetStatus]}` }];
+
+    if (!isNew) {
+      const statusChanged = targetStatus !== piece.status;
+      const propChanged = assignedProp !== (piece.property || '');
+      const hasNote = moveNote.trim().length > 0;
+      if (statusChanged || propChanged || hasNote) {
+        const summary =
+          moveNote.trim() ||
+          `Movimiento a ${PIECE_STATUS_LABELS[targetStatus]}${assignedProp ? ` — ${assignedProp}` : ''}`;
+        nextHistory.push({
+          type: 'move',
+          from: piece.status,
+          to: targetStatus,
+          location: loc,
+          person: user,
+          date: now,
+          notes: summary,
+        });
+      }
+    }
+
+    return {
+      id,
+      name: name.trim(),
+      warehouseId: warehouseId.trim() || 'Sin ID',
+      category: piece?.category || '',
+      status: targetStatus,
+      location: loc,
+      property: assignedProp,
+      projectId: piece?.projectId || '',
+      dimensions: dimensions.trim(),
+      weight: weight.trim(),
+      quantity: quantity.trim() || '1 pza',
+      modelUrl: modelUrl.trim(),
+      imageId: finalImgId,
+      dates: {
+        repair: repairDate,
+        workshopReq: piece?.dates?.workshopReq || '',
+        warehouseRet: piece?.dates?.warehouseRet || '',
+        propertyDue,
+      },
+      history: nextHistory,
+    };
+  };
+
   const handleSaveData = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const id = piece?.id || `SC-${Date.now()}`;
-      let finalImgId = imageId;
-      if (pendingBase64) {
-        finalImgId = `${id}_img`;
-        await uploadPieceImageApi(finalImgId, pendingBase64);
-      }
-      const now = new Date().toISOString();
-      const user = getStoredUser();
-      const loc =
-        status === 'almacen'
-          ? 'SOLULOGIS'
-          : status === 'taller'
-          ? 'Taller'
-          : piece?.property || 'Propiedad';
-
-      const history = piece?.history
-        ? [...piece.history]
-        : [{ type: 'new' as const, person: user, date: now, notes: `Alta en ${PIECE_STATUS_LABELS[status]}` }];
-
-      await onSave(
-        {
-          id,
-          name: name.trim(),
-          warehouseId: warehouseId.trim() || 'Sin ID',
-          category: piece?.category || '',
-          status,
-          location: loc,
-          property: piece?.property || '',
-          projectId: piece?.projectId || '',
-          dimensions: dimensions.trim(),
-          weight: weight.trim(),
-          quantity: quantity.trim() || '1 pza',
-          modelUrl: modelUrl.trim(),
-          imageId: finalImgId,
-          dates: {
-            repair: repairDate,
-            workshopReq: piece?.dates?.workshopReq || '',
-            warehouseRet: piece?.dates?.warehouseRet || '',
-            propertyDue,
-          },
-          history,
-        },
-        isNew
-      );
+      const updated = await buildUnifiedPiece();
+      await onSave(updated, isNew);
     } finally {
       setSaving(false);
     }
@@ -340,45 +389,8 @@ function PieceDetailModal({ piece, onClose, onSave, onDelete }: PieceDetailModal
     if (!piece) return;
     setSaving(true);
     try {
-      const now = new Date().toISOString();
-      const user = getStoredUser();
-      const assignedProp = moveTo === 'almacen' ? '' : moveProperty;
-      const loc =
-        moveTo === 'almacen'
-          ? 'SOLULOGIS'
-          : moveTo === 'taller'
-          ? assignedProp
-            ? `Taller (${assignedProp})`
-            : 'Taller'
-          : assignedProp || 'Propiedad';
-
-      const summary =
-        moveNote.trim() ||
-        `Movimiento a ${PIECE_STATUS_LABELS[moveTo]}${assignedProp ? ` — ${assignedProp}` : ''}`;
-
-      const nextHistory = [
-        ...(piece.history || []),
-        {
-          type: 'move' as const,
-          from: piece.status,
-          to: moveTo,
-          location: loc,
-          person: user,
-          date: now,
-          notes: summary,
-        },
-      ];
-
-      await onSave(
-        {
-          ...piece,
-          status: moveTo,
-          location: loc,
-          property: assignedProp,
-          history: nextHistory,
-        },
-        false
-      );
+      const updated = await buildUnifiedPiece();
+      await onSave(updated, false);
     } finally {
       setSaving(false);
     }
