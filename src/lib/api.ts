@@ -26,19 +26,20 @@ function authHeaders(): HeadersInit {
   };
 }
 
-export async function loginApi(password: string, userName: string): Promise<{ ok: boolean; error?: string }> {
+export async function loginApi(email: string, password: string): Promise<{ ok: boolean; userName?: string; error?: string }> {
   const res = await fetch('/api/auth', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password, userName }),
+    body: JSON.stringify({ email, password }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.success || !data.token) {
-    return { ok: false, error: data.error || 'Contraseña incorrecta' };
+    return { ok: false, error: data.error || 'Credenciales incorrectas' };
   }
+  const displayUser = data.userName || email.trim().toLowerCase();
   localStorage.setItem(TOKEN_KEY, data.token);
-  localStorage.setItem(USER_KEY, userName.trim() || 'Equipo 3D');
-  return { ok: true };
+  localStorage.setItem(USER_KEY, displayUser);
+  return { ok: true, userName: displayUser };
 }
 
 export async function verifySessionApi(): Promise<boolean> {
