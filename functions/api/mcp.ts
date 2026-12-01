@@ -11,8 +11,9 @@ import {
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-MCP-Token, Mcp-Session-Id',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-MCP-Token, Mcp-Session-Id, MCP-Protocol-Version',
+  'Access-Control-Expose-Headers': 'Mcp-Session-Id',
 };
 
 const SERVER_INFO = {
@@ -478,7 +479,16 @@ export async function onRequestOptions() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
+export async function onRequestDelete() {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
 export async function onRequestGet(context: CfContext) {
+  const accept = context.request.headers.get('Accept') || '';
+  // Per MCP Streamable HTTP spec: return 405 when SSE stream is not offered on GET
+  if (accept.includes('text/event-stream')) {
+    return new Response('SSE stream not offered on GET', { status: 405, headers: CORS_HEADERS });
+  }
   const authed = await verifyMcpAuth(context.request, context.env);
   return new Response(
     JSON.stringify({
@@ -514,16 +524,18 @@ export async function onRequestPost(context: CfContext) {
 
   const { id, method, params } = body || {};
 
+  // Notifications have no id -> return 202 Accepted
+  if (id === undefined && typeof method === 'string' && method.startsWith('notifications/')) {
+    return new Response(null, { status: 202, headers: CORS_HEADERS });
+  }
+
   if (method === 'initialize') {
+    const clientVer = typeof params?.protocolVersion === 'string' ? params.protocolVersion : '2025-03-26';
     return rpcOk(id, {
-      protocolVersion: '2025-03-26',
+      protocolVersion: clientVer,
       capabilities: { tools: { listChanged: false } },
       serverInfo: SERVER_INFO,
     });
-  }
-
-  if (method === 'notifications/initialized') {
-    return new Response(null, { status: 202, headers: CORS_HEADERS });
   }
 
   if (method === 'ping') {
@@ -532,6 +544,14 @@ export async function onRequestPost(context: CfContext) {
 
   if (method === 'tools/list') {
     return rpcOk(id, { tools: TOOLS });
+  }
+
+  if (method === 'resources/list') {
+    return rpcOk(id, { resources: [] });
+  }
+
+  if (method === 'prompts/list') {
+    return rpcOk(id, { prompts: [] });
   }
 
   if (method === 'tools/call') {
