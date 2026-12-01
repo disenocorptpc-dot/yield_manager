@@ -1,72 +1,69 @@
-// Cloudflare Pages Functions - Backend API
-// Este archivo procesará las peticiones en https://tu-sitio.pages.dev/api/projects
+import { CfContext, ensureProjectsTable, jsonResponse, verifySessionToken } from './_auth';
 
-export async function onRequestGet(context) {
+// GET /api/projects — returns all projects (requires valid session token)
+export async function onRequestGet(context: CfContext) {
+  const authed = await verifySessionToken(context.request, context.env);
+  if (!authed) {
+    return jsonResponse({ error: 'No autorizado' }, 401);
+  }
+
   try {
-    // Garantizamos que la tabla existe siempre
-    await context.env.DB.prepare(`
-      CREATE TABLE IF NOT EXISTS projects (
-        id TEXT PRIMARY KEY,
-        data TEXT NOT NULL
-      )
-    `).run();
+    await ensureProjectsTable(context.env.DB);
+    const { results } = await context.env.DB.prepare('SELECT id, data FROM projects').all();
 
-    const { results } = await context.env.DB.prepare(
-      "SELECT * FROM projects"
-    ).all();
-    
-    const projects = results.map(row => JSON.parse(row.data));
-    
-    return new Response(JSON.stringify(projects), {
-      headers: { "Content-Type": "application/json" }
-    });
-  } catch (error) {
-    return new Response(JSON.stringify([]), {
-      headers: { "Content-Type": "application/json" }
-    });
+    const projects = (results as { id: string; data: string }[])
+      .map((row) => {
+        try {
+          return JSON.parse(row.data);
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+
+    return jsonResponse(projects);
+  } catch (error: any) {
+    return jsonResponse({ error: error?.message || 'Error al leer Cloudflare D1' }, 500);
   }
 }
 
-export async function onRequestPost(context) {
+// POST /api/projects — creates or upserts a SINGLE project (multi-user safe)
+// Also supports { action: 'clear_all' } for explicit board reset
+export async function onRequestPost(context: CfContext) {
+  const authed = await verifySessionToken(context.request, context.env);
+  if (!authed) {
+    return jsonResponse({ success: false, error: 'No autorizado' }, 401);
+  }
+
   try {
-    const body = await context.request.json();
-    const projects = body.projects; 
-    
-    // Garantizamos que la tabla existe siempre
-    await context.env.DB.prepare(`
-      CREATE TABLE IF NOT EXISTS projects (
-        id TEXT PRIMARY KEY,
-        data TEXT NOT NULL
-      )
-    `).run();
-    
-    const deleteStmt = context.env.DB.prepare("DELETE FROM projects");
-    const insertStmt = context.env.DB.prepare("INSERT OR REPLACE INTO projects (id, data) VALUES (?, ?)");
-    
-    const stmts = [deleteStmt];
-    
-    // Deduplicar proyectos por si el frontend envió accidentalmente dos con el mismo ID
-    const uniqueProjects = new Map();
-    for (const proj of projects) {
-      if (proj && proj.id) {
-        uniqueProjects.set(proj.id, proj);
-      }
+    const body = (await context.request.json()) as {
+      project?: { id?: string };
+      action?: string;
+    };
+
+    await ensureProjectsTable(context.env.DB);
+
+    if (body?.action === 'clear_all') {
+      await context.env.DB.prepare('DELETE FROM projects').run();
+      return jsonResponse({ success: true, cleared: true });
     }
-    
-    for (const proj of uniqueProjects.values()) {
-      stmts.push(insertStmt.bind(proj.id, JSON.stringify(proj)));
+
+    const project = body?.project;
+    if (!project || !project.id) {
+      return jsonResponse({ success: false, error: 'Falta el proyecto o su ID' }, 400);
     }
-    
-    // Ejecutar todo como una transacción atómica
-    await context.env.DB.batch(stmts);
-    
-    return new Response(JSON.stringify({ success: true }), {
-      headers: { "Content-Type": "application/json" }
-    });
-  } catch (error) {
-    return new Response(JSON.stringify({ success: false, error: error.message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" }
-    });
+
+    const stamped = {
+      ...project,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await context.env.DB.prepare('INSERT OR REPLACE INTO projects (id, data) VALUES (?, ?)')
+      .bind(stamped.id, JSON.stringify(stamped))
+      .run();
+
+    return jsonResponse({ success: true, project: stamped }, 201);
+  } catch (error: any) {
+    return jsonResponse({ success: false, error: error?.message || 'Error al guardar en D1' }, 500);
   }
 }

@@ -1,8 +1,18 @@
 import React, { useState } from 'react';
-import type { Project } from '../App';
-import { X, Calendar, Edit, Paperclip, CheckCircle, AlertCircle, Trash2 } from 'lucide-react';
+import {
+  X, Calendar, Edit, CheckCircle, AlertCircle, Trash2, PackageCheck, Building2, User, Flag, Clock, RotateCcw
+} from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
+import type { Phase, Project } from '../types';
+import {
+  calculateProgress,
+  cascadePhaseDates,
+  computeProjectHealth,
+  getPhaseLegend,
+  HEALTH_STYLES,
+  todayIso,
+} from '../lib/yieldLogic';
 
 interface ProjectDetailsModalProps {
   project: Project;
@@ -12,227 +22,274 @@ interface ProjectDetailsModalProps {
   onEdit: () => void;
 }
 
-export default function ProjectDetailsModal({ project, onClose, onUpdateProject, onDeleteProject, onEdit }: ProjectDetailsModalProps) {
+export default function ProjectDetailsModal({
+  project,
+  onClose,
+  onUpdateProject,
+  onDeleteProject,
+  onEdit,
+}: ProjectDetailsModalProps) {
   const [editingPhaseId, setEditingPhaseId] = useState<string | null>(null);
+  const [draftPhase, setDraftPhase] = useState<{ startDate: string; endDate: string; notes: string } | null>(null);
 
-  const handlePhaseUpdate = (id: string, field: 'startDate' | 'endDate' | 'notes', value: string) => {
-    const phaseIndex = project.phases.findIndex(p => p.id === id);
-    if (phaseIndex === -1) return;
-
-    const updatedPhases = [...project.phases];
-    const oldPhase = updatedPhases[phaseIndex];
-    updatedPhases[phaseIndex] = { ...oldPhase, [field]: value };
-
-    // Lógica de Yield: Cascada de Fechas (reutilizada)
-    if (field === 'startDate' || field === 'endDate') {
-      const oldDate = new Date(oldPhase[field] + 'T12:00:00Z');
-      const newDate = new Date(value + 'T12:00:00Z');
-      const diffTime = newDate.getTime() - oldDate.getTime();
-      const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-
-      if (diffDays !== 0) {
-        if (field === 'startDate') {
-           const ownEnd = new Date(updatedPhases[phaseIndex].endDate + 'T12:00:00Z');
-           ownEnd.setDate(ownEnd.getDate() + diffDays);
-           updatedPhases[phaseIndex].endDate = ownEnd.toISOString().split('T')[0];
-        }
-
-        for (let j = phaseIndex + 1; j < updatedPhases.length; j++) {
-          const nextPhase = updatedPhases[j];
-          const nextStart = new Date(nextPhase.startDate + 'T12:00:00Z');
-          nextStart.setDate(nextStart.getDate() + diffDays);
-          
-          const nextEnd = new Date(nextPhase.endDate + 'T12:00:00Z');
-          nextEnd.setDate(nextEnd.getDate() + diffDays);
-          
-          updatedPhases[j] = {
-            ...nextPhase,
-            startDate: nextStart.toISOString().split('T')[0],
-            endDate: nextEnd.toISOString().split('T')[0]
-          };
-        }
-      }
-    }
-    
-    onUpdateProject({ ...project, phases: updatedPhases });
+  const startEditPhase = (phase: Phase) => {
+    setEditingPhaseId(phase.id);
+    setDraftPhase({
+      startDate: phase.startDate,
+      endDate: phase.endDate,
+      notes: phase.notes || '',
+    });
   };
-  const calculateProgress = () => {
-    const total = project.phases.length + (project.prerequisites?.length || 0);
-    if (total === 0) return 0;
-    const done = project.phases.filter(ph => ph.status === 'Terminada').length + (project.prerequisites || []).filter(req => req.isFulfilled).length;
-    return Math.round((done / total) * 100);
-  };
-  
-  const currentProgress = calculateProgress();
 
-  const todayStr = new Date().toISOString().split('T')[0];
-  let statusLegend = '';
-  const currentPhase = project.phases.find(p => p.startDate <= todayStr && p.endDate >= todayStr && p.status !== 'Terminada');
-  
-  if (currentPhase) {
-    statusLegend = `En proceso: ${currentPhase.process}`;
-  } else {
-    const upcomingPhases = project.phases.filter(p => p.startDate > todayStr && p.status !== 'Terminada').sort((a,b) => a.startDate.localeCompare(b.startDate));
-    if (upcomingPhases.length > 0) {
-      const next = upcomingPhases[0];
-      const diffTime = new Date(next.startDate + 'T12:00:00Z').getTime() - new Date(todayStr + 'T12:00:00Z').getTime();
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      if (diffDays === 1) {
-         statusLegend = `Mañana inicia: ${next.process}`;
-      } else {
-         statusLegend = `Inicia en ${diffDays} días: ${next.process}`;
+  // Saves ONLY when user clicks "Guardar fase" (no per-keystroke DB storm!)
+  const saveDraftPhase = (phaseId: string) => {
+    if (!draftPhase) return;
+    let updatedPhases = project.phases;
+    const orig = project.phases.find((p) => p.id === phaseId);
+    if (orig) {
+      if (draftPhase.startDate !== orig.startDate) {
+        updatedPhases = cascadePhaseDates(updatedPhases, phaseId, 'startDate', draftPhase.startDate);
       }
-    } else {
-       const hasPending = project.phases.some(p => p.status !== 'Terminada');
-       if (hasPending) {
-         statusLegend = `Fases atrasadas pendientes`;
-       } else {
-         statusLegend = `Todas las fases completadas`;
-       }
+      if (draftPhase.endDate !== orig.endDate) {
+        updatedPhases = cascadePhaseDates(updatedPhases, phaseId, 'endDate', draftPhase.endDate);
+      }
+      updatedPhases = updatedPhases.map((p) =>
+        p.id === phaseId ? { ...p, notes: draftPhase.notes } : p
+      );
+      onUpdateProject({ ...project, phases: updatedPhases });
     }
-  }
+    setEditingPhaseId(null);
+    setDraftPhase(null);
+  };
 
   const togglePhaseStatus = (phaseId: string) => {
-     const updatedPhases = project.phases.map(p => {
-       if (p.id === phaseId) {
-         return { ...p, status: p.status === 'Terminada' ? 'Pendiente' : 'Terminada' } as const;
-       }
-       return p;
-     });
-     onUpdateProject({ ...project, phases: updatedPhases });
+    const updatedPhases = project.phases.map((p) => {
+      if (p.id === phaseId) {
+        return { ...p, status: p.status === 'Terminada' ? 'Pendiente' : 'Terminada' } as const;
+      }
+      return p;
+    });
+    onUpdateProject({ ...project, phases: updatedPhases });
   };
-  
+
   const togglePrerequisite = (reqId: string) => {
-     const updatedReqs = project.prerequisites.map(r => {
-       if (r.id === reqId) {
-         return { ...r, isFulfilled: !r.isFulfilled };
-       }
-       return r;
-     });
-     onUpdateProject({ ...project, prerequisites: updatedReqs });
+    const updatedReqs = (project.prerequisites || []).map((r) =>
+      r.id === reqId ? { ...r, isFulfilled: !r.isFulfilled } : r
+    );
+    onUpdateProject({ ...project, prerequisites: updatedReqs });
   };
+
+  const markDelivered = () => {
+    const allDone = project.phases.map((p) => ({ ...p, status: 'Terminada' as const }));
+    onUpdateProject({
+      ...project,
+      lifecycle: 'Entregado',
+      deliveredAt: todayIso(),
+      phases: allDone,
+    });
+    onClose();
+  };
+
+  const reactivateProject = () => {
+    onUpdateProject({
+      ...project,
+      lifecycle: 'Activo',
+      deliveredAt: '',
+    });
+  };
+
+  const currentProgress = calculateProgress(project);
+  const { health, reason } = computeProjectHealth(project);
+  const hs = HEALTH_STYLES[health];
+  const statusLegend = getPhaseLegend(project);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-3xl bg-slate-900 border border-white/10 shadow-2xl rounded-2xl flex flex-col max-h-[90vh] overflow-hidden">
-        
-        {/* Encabezado Visual */}
-        <div className="relative h-48 w-full bg-slate-950 flex-shrink-0">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+      <div className="w-full max-w-3xl bg-slate-900 border border-white/10 shadow-2xl rounded-2xl flex flex-col max-h-[92vh] overflow-hidden">
+        {/* Visual Header */}
+        <div className="relative h-44 w-full bg-slate-950 flex-shrink-0">
           {project.imageUrl ? (
-            <img src={project.imageUrl} alt={project.name} className="w-full h-full object-cover opacity-60" />
+            <img src={project.imageUrl} alt={project.name} className="w-full h-full object-cover opacity-50" />
           ) : (
-             <div className={`w-full h-full bg-gradient-to-br ${project.color} opacity-40`}></div>
+            <div className={`w-full h-full bg-gradient-to-br ${project.color} opacity-35`} />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-900 to-transparent"></div>
-          
-          <button onClick={onClose} className="absolute top-4 right-4 p-1.5 bg-black/40 hover:bg-black/60 rounded-full text-white/70 hover:text-white transition-colors backdrop-blur-md">
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/50 to-transparent" />
+
+          <button
+            onClick={onClose}
+            className="absolute top-4 right-4 p-1.5 bg-black/50 hover:bg-black/70 rounded-full text-white/80 hover:text-white transition-colors"
+          >
             <X className="w-5 h-5" />
           </button>
-          
-          <div className="absolute bottom-4 left-6 flex items-end gap-4">
-            <div className={`w-16 h-16 rounded-xl overflow-hidden border-2 border-white shadow-xl bg-gradient-to-br ${project.color}`}>
-               {project.imageUrl && <img src={project.imageUrl} alt={project.name} className="w-full h-full object-cover" />}
+
+          <div className="absolute bottom-4 left-6 right-6 flex items-end gap-4">
+            <div className={`w-16 h-16 shrink-0 rounded-xl overflow-hidden border-2 border-white/80 shadow-xl bg-gradient-to-br ${project.color}`}>
+              {project.imageUrl && <img src={project.imageUrl} alt={project.name} className="w-full h-full object-cover" />}
             </div>
-            <div className="pb-1">
-              <div className="flex items-center gap-3 mb-1">
-                <h2 className="text-3xl font-bold text-white drop-shadow-md">{project.name}</h2>
-                <span className={`text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-full border ${project.projectType === 'Principal' ? 'bg-orange-500/20 text-orange-400 border-orange-500/30' : 'bg-slate-700/50 text-slate-300 border-slate-600'}`}>{project.projectType}</span>
-                <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded border ${project.status === 'En tiempo' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : project.status === 'Desfasado' ? 'bg-red-500/10 text-red-400 border-red-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>
-                  {project.status}
+            <div className="flex-1 min-w-0 pb-0.5">
+              <div className="flex items-center gap-2 flex-wrap mb-1">
+                <h2 className="text-2xl font-bold text-white drop-shadow truncate">{project.name}</h2>
+                <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded border ${hs.badge}`}>
+                  {health}
                 </span>
+                {project.folioPulse && (
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-black/50 text-slate-300 border border-white/10">
+                    {project.folioPulse}
+                  </span>
+                )}
               </div>
-              <p className="text-sm font-medium text-slate-300 drop-shadow flex items-center gap-2">
-                <span className={`w-3 h-3 rounded-full bg-gradient-to-br ${project.color} border border-white/30`}></span>
-                {project.phases.length} {project.phases.length === 1 ? 'fase programada' : 'fases programadas'}
-                <span className="text-slate-500 mx-2">•</span>
-                <span className="text-orange-400 font-bold bg-black/40 px-2 py-0.5 rounded-md border border-white/5">{statusLegend}</span>
-              </p>
+              <div className="flex items-center gap-3 flex-wrap text-xs text-slate-300">
+                {project.property && (
+                  <span className="flex items-center gap-1">
+                    <Building2 className="w-3.5 h-3.5 text-slate-400" /> {project.property}
+                  </span>
+                )}
+                {project.owner && (
+                  <span className="flex items-center gap-1">
+                    <User className="w-3.5 h-3.5 text-slate-400" /> {project.owner}
+                  </span>
+                )}
+                {project.deadline && (
+                  <span className="flex items-center gap-1 text-red-300 font-semibold">
+                    <Flag className="w-3.5 h-3.5" /> Entrega: {project.deadline}
+                  </span>
+                )}
+                {project.printHours && (
+                  <span className="flex items-center gap-1 text-cyan-300">
+                    <Clock className="w-3.5 h-3.5" /> {project.printHours}h
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Progress Bar under header */}
-        <div className="bg-slate-950/80 px-6 py-4 border-b border-white/5 flex items-center gap-4">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider min-w-max">Avance del Proyecto</span>
-           <div className="flex-1 h-3 bg-black/40 rounded-full border border-white/5 overflow-hidden">
-             <div className={`h-full bg-gradient-to-r ${project.color} transition-all duration-500`} style={{ width: `${currentProgress}%` }}></div>
+        {/* Progress & Health Strip */}
+        <div className="bg-slate-950/80 px-6 py-3 border-b border-white/5 flex items-center gap-4 flex-wrap">
+          <span className="text-xs font-bold text-orange-400 bg-orange-500/10 border border-orange-500/20 px-2.5 py-1 rounded-md">
+            {statusLegend}
+          </span>
+          {health !== 'En tiempo' && (
+            <span className="text-xs text-slate-400">{reason}</span>
+          )}
+          <div className="flex items-center gap-3 ml-auto min-w-[180px]">
+            <div className="flex-1 h-2.5 bg-black/50 rounded-full border border-white/5 overflow-hidden">
+              <div
+                className={`h-full bg-gradient-to-r ${project.color} transition-all duration-300`}
+                style={{ width: `${currentProgress}%` }}
+              />
+            </div>
+            <span className="text-xs font-bold text-white">{currentProgress}%</span>
           </div>
-          <span className="text-sm font-bold text-white">{currentProgress}%</span>
         </div>
 
-        {/* Contenido */}
-        <div className="flex-1 overflow-y-auto p-6 bg-slate-900 grid grid-cols-5 gap-8">
-          
-          {/* Timeline de Fases */}
-          <div className="col-span-3">
-            <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider mb-4 border-b border-white/5 pb-2">Plan de Trabajo & Checklists</h3>
-            <div className="space-y-4">
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto custom-scrollbar p-6 bg-slate-900 grid grid-cols-1 md:grid-cols-5 gap-6">
+          {/* Phases */}
+          <div className="md:col-span-3">
+            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4 border-b border-white/5 pb-2">
+              Plan de Trabajo & Fases
+            </h3>
+            <div className="space-y-3.5">
               {project.phases.map((phase, idx) => {
-                const startDate = format(parseISO(phase.startDate), "d 'de' MMMM", { locale: es });
-                const endDate = format(parseISO(phase.endDate), "d 'de' MMMM", { locale: es });
+                const startFmt = phase.startDate ? format(parseISO(phase.startDate), "d 'de' MMM", { locale: es }) : '—';
+                const endFmt = phase.endDate ? format(parseISO(phase.endDate), "d 'de' MMM", { locale: es }) : '—';
                 const isDone = phase.status === 'Terminada';
 
                 return (
-                  <div key={phase.id} className={`relative pl-6 transition-all ${isDone ? 'opacity-50 grayscale' : ''}`}>
-                    {/* Linea vertical de tiempo */}
+                  <div key={phase.id} className={`relative pl-6 ${isDone ? 'opacity-55' : ''}`}>
                     {idx !== project.phases.length - 1 && (
-                      <div className="absolute left-[11px] top-8 bottom-[-24px] w-0.5 bg-white/10"></div>
+                      <div className="absolute left-[11px] top-8 bottom-[-20px] w-0.5 bg-white/10" />
                     )}
-                    {/* Indicador circular/Check */}
-                    <button 
+                    <button
                       onClick={() => togglePhaseStatus(phase.id)}
-                      className={`absolute left-0 top-1.5 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all shadow-[0_0_10px_rgba(0,0,0,0.5)] z-10 ${isDone ? 'bg-emerald-500 border-emerald-400' : 'bg-slate-900 shadow-[0_0_10px_rgba(255,255,255,0.1)] hover:border-emerald-500'}`} 
-                      style={{ borderColor: isDone ? '' : 'var(--color-primary)' }}
+                      title={isDone ? 'Marcar pendiente' : 'Marcar terminada'}
+                      className={`absolute left-0 top-1.5 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all z-10 ${
+                        isDone
+                          ? 'bg-emerald-500 border-emerald-400'
+                          : 'bg-slate-900 border-orange-500/60 hover:border-emerald-400'
+                      }`}
                     >
-                       {isDone ? <CheckCircle className="w-3.5 h-3.5 text-white" /> : <div className={`w-2 h-2 rounded-full bg-gradient-to-br ${project.color}`}></div>}
+                      {isDone ? (
+                        <CheckCircle className="w-3.5 h-3.5 text-white" />
+                      ) : (
+                        <div className={`w-2 h-2 rounded-full bg-gradient-to-br ${project.color}`} />
+                      )}
                     </button>
-                    
-                    {editingPhaseId === phase.id ? (
-                      <div className="bg-slate-950 border border-orange-500/50 rounded-xl p-4 ml-4 shadow-lg shadow-orange-500/10">
-                        <div className="flex justify-between items-center mb-3">
-                           <h4 className="font-bold text-lg text-orange-400">{phase.process} <span className="text-xs text-slate-500 ml-2 font-normal">(Editando)</span></h4>
+
+                    {editingPhaseId === phase.id && draftPhase ? (
+                      <div className="bg-slate-950 border border-orange-500/50 rounded-xl p-3.5 ml-3 space-y-3">
+                        <h4 className="font-bold text-sm text-orange-400">{phase.process}</h4>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="text-[10px] uppercase text-slate-500 font-bold mb-1 block">Inicio</label>
+                            <input
+                              type="date"
+                              value={draftPhase.startDate}
+                              onChange={(e) => setDraftPhase({ ...draftPhase, startDate: e.target.value })}
+                              className="w-full bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white [color-scheme:dark]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase text-slate-500 font-bold mb-1 block">Fin</label>
+                            <input
+                              type="date"
+                              value={draftPhase.endDate}
+                              onChange={(e) => setDraftPhase({ ...draftPhase, endDate: e.target.value })}
+                              className="w-full bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white [color-scheme:dark]"
+                            />
+                          </div>
                         </div>
-                        <div className="flex gap-3 mb-3">
-                           <div className="flex-1">
-                             <label className="text-[10px] uppercase text-slate-500 font-bold mb-1 block">Inicio</label>
-                             <input type="date" value={phase.startDate} onChange={e => handlePhaseUpdate(phase.id, 'startDate', e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white focus:border-orange-500 outline-none" />
-                           </div>
-                           <div className="flex-1">
-                             <label className="text-[10px] uppercase text-slate-500 font-bold mb-1 block">Fin</label>
-                             <input type="date" value={phase.endDate} onChange={e => handlePhaseUpdate(phase.id, 'endDate', e.target.value)} className="w-full bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white focus:border-orange-500 outline-none" />
-                           </div>
+                        <div>
+                          <label className="text-[10px] uppercase text-slate-500 font-bold mb-1 block">Observaciones</label>
+                          <textarea
+                            value={draftPhase.notes}
+                            onChange={(e) => setDraftPhase({ ...draftPhase, notes: e.target.value })}
+                            placeholder="Notas rápidas de avance..."
+                            className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs text-white min-h-[60px] resize-y"
+                          />
                         </div>
-                        <label className="text-[10px] uppercase text-slate-500 font-bold mb-1 block">Observaciones</label>
-                        <textarea 
-                           value={phase.notes} 
-                           onChange={e => handlePhaseUpdate(phase.id, 'notes', e.target.value)}
-                           placeholder="Observaciones, detalles o requerimientos..."
-                           className="w-full bg-slate-900 border border-white/10 rounded-lg p-3 text-sm text-white mb-3 min-h-[60px] focus:border-orange-500 outline-none resize-y"
-                        />
-                        <div className="flex justify-end">
-                           <button onClick={() => setEditingPhaseId(null)} className="px-4 py-1.5 bg-orange-600 hover:bg-orange-500 rounded-lg text-sm font-bold text-white transition-colors flex items-center gap-2">
-                             <CheckCircle className="w-4 h-4" /> Listo
-                           </button>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPhaseId(null);
+                              setDraftPhase(null);
+                            }}
+                            className="px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => saveDraftPhase(phase.id)}
+                            className="px-3.5 py-1.5 bg-orange-600 hover:bg-orange-500 rounded-lg text-xs font-bold text-white flex items-center gap-1.5"
+                          >
+                            <CheckCircle className="w-3.5 h-3.5" /> Guardar fase
+                          </button>
                         </div>
                       </div>
                     ) : (
-                      <div className="bg-white/5 border border-white/5 rounded-xl p-4 ml-4 hover:bg-white/10 transition-colors group relative">
-                        <button onClick={() => setEditingPhaseId(phase.id)} className="absolute top-3 right-3 p-1.5 bg-black/40 hover:bg-orange-500 rounded-md text-white/40 hover:text-white opacity-0 group-hover:opacity-100 transition-all shadow-lg" title="Editar fase">
+                      <div className="bg-white/[0.04] border border-white/5 rounded-xl p-3.5 ml-3 hover:bg-white/[0.07] transition-colors group relative">
+                        <button
+                          onClick={() => startEditPhase(phase)}
+                          className="absolute top-3 right-3 p-1.5 bg-black/40 hover:bg-orange-500 rounded-md text-white/50 hover:text-white opacity-0 group-hover:opacity-100 transition-all"
+                          title="Editar fechas u observaciones"
+                        >
                           <Edit className="w-3.5 h-3.5" />
                         </button>
-                        <div className="flex justify-between items-start mb-2 pr-8">
-                          <div className="flex items-center gap-3">
-                             <h4 className={`font-bold text-lg ${isDone ? 'text-slate-400 line-through' : 'text-slate-100'}`}>{phase.process}</h4>
-                          </div>
-                          <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-black/40 text-slate-400 flex items-center gap-1.5 border border-white/5">
-                            <Calendar className="w-3 h-3" />
-                            {startDate} - {endDate}
+                        <div className="flex justify-between items-center gap-2 pr-8">
+                          <h4 className={`font-bold text-sm ${isDone ? 'text-slate-400 line-through' : 'text-slate-100'}`}>
+                            {phase.process}
+                          </h4>
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-black/40 text-slate-400 flex items-center gap-1 border border-white/5">
+                            <Calendar className="w-3 h-3" /> {startFmt} – {endFmt}
                           </span>
                         </div>
-                        {(!isDone || phase.notes) && (
-                           <p className="text-sm text-slate-400 mt-2 p-3 bg-black/20 rounded-lg border border-white/5 leading-relaxed">
-                             <span className="font-semibold text-slate-500 uppercase text-[10px] block mb-1">Observaciones / Variantes</span>
-                             {phase.notes ? phase.notes : <span className="italic opacity-50">Sin observaciones especiales.</span>}
-                           </p>
+                        {phase.notes && (
+                          <p className="text-xs text-slate-400 mt-2 p-2.5 bg-black/25 rounded-lg border border-white/5">
+                            {phase.notes}
+                          </p>
                         )}
                       </div>
                     )}
@@ -241,59 +298,103 @@ export default function ProjectDetailsModal({ project, onClose, onUpdateProject,
               })}
             </div>
           </div>
-          
-          {/* Panel Lateral Interno: Requisitos y Specs */}
-          <div className="col-span-2 space-y-6">
-             <div className="bg-black/30 rounded-xl border border-white/5 p-5">
-               <h3 className="text-sm font-bold text-slate-300 uppercase tracking-wider mb-4 border-b border-white/5 pb-2 flex items-center gap-2">
-                 <AlertCircle className="w-4 h-4 text-orange-400" /> Pre-requisitos / Material
-               </h3>
-               
-               {(!project.prerequisites || project.prerequisites.length === 0) ? (
-                 <p className="text-xs text-slate-500 italic">No hay suministros comprometidos.</p>
-               ) : (
-                 <div className="space-y-3">
-                   {project.prerequisites.map(req => (
-                     <div key={req.id} className={`flex items-start gap-3 p-3 rounded-lg border transition-all ${req.isFulfilled ? 'bg-emerald-500/5 border-emerald-500/20 opacity-60' : 'bg-white/5 border-white/10 hover:border-orange-500/50'}`}>
-                        <button onClick={() => togglePrerequisite(req.id)} className={`min-w-5 w-5 h-5 mt-0.5 rounded border flex items-center justify-center transition-colors ${req.isFulfilled ? 'bg-emerald-500 border-emerald-400' : 'bg-black/50 border-white/20 hover:border-orange-400'}`}>
-                          {req.isFulfilled && <CheckCircle className="w-3.5 h-3.5 text-white" />}
-                        </button>
-                        <div>
-                          <p className={`text-sm font-bold leading-tight ${req.isFulfilled ? 'text-slate-400 line-through' : 'text-slate-200'}`}>{req.name}</p>
-                          <div className="flex gap-2 mt-1">
-                            <span className="text-[9px] uppercase font-bold text-slate-500 bg-black/40 px-1.5 py-0.5 rounded">{req.type}</span>
-                            <span className="text-[9px] font-bold text-orange-400 bg-orange-500/10 px-1.5 py-0.5 rounded border border-orange-500/20">Límite: {req.dueDate}</span>
-                            {req.linkedPhaseId && (
-                               <span className="text-[9px] font-bold text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded border border-indigo-500/20">
-                                 Req: {project.phases.find(p => p.id === req.linkedPhaseId)?.process || 'Fase Desconocida'}
-                               </span>
-                            )}
-                          </div>
-                        </div>
-                     </div>
-                   ))}
-                 </div>
-               )}
-             </div>
 
-            {/* Accesos Rápidos */}
-            <div className="flex gap-2">
-              <button 
-                onClick={() => {
-                  if (window.confirm('¿Estás seguro de que quieres eliminar este proyecto permanentemente?')) {
-                    onDeleteProject(project.id);
-                  }
-                }} 
-                className="w-14 shrink-0 flex items-center justify-center p-4 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 hover:border-red-500 text-red-500 transition-all group"
-                title="Eliminar proyecto"
-              >
-                <Trash2 className="w-5 h-5 group-hover:scale-110 transition-transform" />
-              </button>
-              <button onClick={onEdit} className="flex-1 flex items-center justify-center gap-2 p-4 rounded-xl bg-gradient-to-r from-orange-500/10 to-orange-600/10 border border-orange-500/30 hover:border-orange-500 hover:text-white text-orange-400 transition-all font-bold group">
-                <Edit className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                Modificar Tiempos o Suministros
-              </button>
+          {/* Side panel */}
+          <div className="md:col-span-2 space-y-4">
+            <div className="bg-black/30 rounded-xl border border-white/5 p-4">
+              <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-3 border-b border-white/5 pb-2 flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 text-orange-400" /> Pre-requisitos
+              </h3>
+              {!project.prerequisites || project.prerequisites.length === 0 ? (
+                <p className="text-xs text-slate-500 italic">Sin suministros pendientes.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {project.prerequisites.map((req) => (
+                    <div
+                      key={req.id}
+                      className={`flex items-start gap-2.5 p-2.5 rounded-lg border ${
+                        req.isFulfilled
+                          ? 'bg-emerald-500/5 border-emerald-500/20 opacity-60'
+                          : 'bg-white/5 border-white/10'
+                      }`}
+                    >
+                      <button
+                        onClick={() => togglePrerequisite(req.id)}
+                        className={`min-w-4 w-4 h-4 mt-0.5 rounded border flex items-center justify-center ${
+                          req.isFulfilled ? 'bg-emerald-500 border-emerald-400' : 'bg-black/50 border-white/20'
+                        }`}
+                      >
+                        {req.isFulfilled && <CheckCircle className="w-3 h-3 text-white" />}
+                      </button>
+                      <div className="min-w-0">
+                        <p className={`text-xs font-bold ${req.isFulfilled ? 'text-slate-400 line-through' : 'text-slate-200'}`}>
+                          {req.name}
+                        </p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          {req.type} · {req.owner} · {req.dueDate}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {project.dimensions && (
+              <div className="bg-black/25 rounded-xl border border-white/5 px-4 py-3 text-xs text-slate-400">
+                <span className="text-[10px] uppercase font-bold text-slate-500 block">Medidas</span>
+                <span className="text-slate-200 font-semibold">{project.dimensions}</span>
+              </div>
+            )}
+
+            {/* Quick actions */}
+            <div className="space-y-2">
+              {project.lifecycle !== 'Entregado' ? (
+                <button
+                  type="button"
+                  onClick={markDelivered}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-bold text-xs flex items-center justify-center gap-2 transition-all"
+                >
+                  <PackageCheck className="w-4 h-4" /> Marcar como Entregado (Mover a Historial)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={reactivateProject}
+                  className="w-full py-2.5 px-4 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/30 text-orange-300 font-bold text-xs flex items-center justify-center gap-2 transition-all"
+                >
+                  <RotateCcw className="w-4 h-4" /> Reactivar Pieza
+                </button>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`¿Eliminar "${project.name}" permanentemente?`)) {
+                      onDeleteProject(project.id);
+                    }
+                  }}
+                  className="w-12 shrink-0 flex items-center justify-center p-3 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-400 transition-all"
+                  title="Eliminar proyecto"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  className="flex-1 flex items-center justify-center gap-2 p-3 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/30 text-orange-300 font-bold text-xs transition-all"
+                >
+                  <Edit className="w-4 h-4" /> Editar Ficha Completa
+                </button>
+              </div>
+            </div>
+
+            {project.updatedBy && (
+              <p className="text-[10px] text-slate-500 text-center">
+                Último cambio por <span className="text-slate-400 font-semibold">{project.updatedBy}</span>
+              </p>
+            )}
           </div>
         </div>
       </div>
