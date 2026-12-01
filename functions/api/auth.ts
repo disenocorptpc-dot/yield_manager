@@ -10,6 +10,13 @@ import {
 
 const ALLOWED_DOMAINS = ['@thepalacecompany.com', '@palaceresorts.com'];
 
+function normalizeUserEmail(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('@')) return clean;
+  return `${clean}@thepalacecompany.com`;
+}
+
 export async function onRequestGet(context: CfContext) {
   const session = await getSessionInfo(context.request, context.env);
   if (!session) return jsonResponse({ authenticated: false }, 401);
@@ -20,20 +27,22 @@ export async function onRequestPost(context: CfContext) {
   try {
     const body = (await context.request.json()) as {
       email?: string;
+      username?: string;
       password?: string;
     };
 
-    const email = (body?.email || '').trim().toLowerCase();
+    const rawInput = (body?.email || body?.username || '').trim().toLowerCase();
+    const email = normalizeUserEmail(rawInput);
     const password = (body?.password || '').trim();
 
     if (!email || !password) {
-      return jsonResponse({ success: false, error: 'Ingresa correo y contraseña.' }, 400);
+      return jsonResponse({ success: false, error: 'Ingresa usuario y contraseña.' }, 400);
     }
 
     const domainOk = ALLOWED_DOMAINS.some((d) => email.endsWith(d)) && email.indexOf('@') > 0;
     if (!domainOk) {
       return jsonResponse(
-        { success: false, error: 'Usa tu correo corporativo (@thepalacecompany.com).' },
+        { success: false, error: 'Usuario corporativo inválido.' },
         400
       );
     }

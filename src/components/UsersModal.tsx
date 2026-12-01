@@ -100,11 +100,11 @@ export default function UsersModal({ currentUserEmail, onClose }: UsersModalProp
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
-                type="email"
+                type="text"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="correo@thepalacecompany.com"
+                placeholder="usuario (ej. rsantarosa)"
                 className="bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
               />
               <input

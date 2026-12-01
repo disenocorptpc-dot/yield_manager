@@ -41,13 +41,14 @@ export async function onRequestPost(context: CfContext) {
       password?: string;
     };
 
-    const email = (body?.email || '').trim().toLowerCase();
+    const rawEmail = (body?.email || '').trim().toLowerCase();
+    const email = rawEmail && !rawEmail.includes('@') ? `${rawEmail}@thepalacecompany.com` : rawEmail;
     const name = (body?.name || email.split('@')[0] || '').trim();
     const role = body?.role === 'admin' ? 'admin' : 'member';
     const password = (body?.password || '').trim();
 
     if (!email || !ALLOWED_DOMAINS.some((d) => email.endsWith(d))) {
-      return jsonResponse({ success: false, error: 'Correo corporativo inválido (@thepalacecompany.com)' }, 400);
+      return jsonResponse({ success: false, error: 'Usuario corporativo inválido' }, 400);
     }
     if (password.length < 6) {
       return jsonResponse({ success: false, error: 'La contraseña debe tener al menos 6 caracteres' }, 400);

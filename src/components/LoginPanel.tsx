@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, Mail, ChevronRight } from 'lucide-react';
+import { Lock, User, ChevronRight } from 'lucide-react';
 import { loginApi } from '../lib/api';
 
 interface LoginPanelProps {
@@ -7,33 +7,25 @@ interface LoginPanelProps {
 }
 
 export default function LoginPanel({ onLogin }: LoginPanelProps) {
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !password) return;
-
-    if (
-      !cleanEmail.endsWith('@thepalacecompany.com') &&
-      !cleanEmail.endsWith('@palaceresorts.com')
-    ) {
-      setError('Ingresa tu correo corporativo (@thepalacecompany.com).');
-      return;
-    }
+    const clean = username.trim().toLowerCase();
+    if (!clean || !password) return;
 
     setIsLoading(true);
     setError('');
 
     try {
-      const res = await loginApi(cleanEmail, password);
+      const res = await loginApi(clean, password);
       if (res.ok) {
-        onLogin(res.userName || cleanEmail);
+        onLogin(res.userName || clean);
       } else {
-        setError(res.error || 'Contraseña incorrecta. Intenta de nuevo.');
+        setError(res.error || 'Usuario o contraseña incorrectos.');
         setIsLoading(false);
       }
     } catch {
@@ -58,22 +50,23 @@ export default function LoginPanel({ onLogin }: LoginPanelProps) {
         <form onSubmit={handleLogin} className="space-y-5">
           <div className="space-y-2">
             <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider ml-1">
-              Correo Corporativo
+              Usuario
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-500">
-                <Mail size={17} />
+                <User size={17} />
               </div>
               <input
-                type="email"
+                type="text"
                 required
-                value={email}
+                autoComplete="username"
+                value={username}
                 onChange={(e) => {
-                  setEmail(e.target.value);
+                  setUsername(e.target.value);
                   if (error) setError('');
                 }}
                 className="w-full bg-[#0a0f1d] border border-slate-700/50 focus:border-orange-500/50 rounded-xl py-3 pl-11 pr-4 text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-orange-500/50 transition-all text-sm"
-                placeholder="usuario@thepalacecompany.com"
+                placeholder="rsantarosa"
                 autoFocus
               />
             </div>
@@ -90,6 +83,7 @@ export default function LoginPanel({ onLogin }: LoginPanelProps) {
               <input
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
@@ -100,7 +94,7 @@ export default function LoginPanel({ onLogin }: LoginPanelProps) {
                     ? 'border-red-500/50 focus:border-red-500'
                     : 'border-slate-700/50 focus:border-orange-500/50'
                 } rounded-xl py-3 pl-11 pr-4 text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-orange-500/50 transition-all text-sm`}
-                placeholder="Ingresa la contraseña..."
+                placeholder="Ingresa tu contraseña..."
               />
             </div>
             {error && <p className="text-xs text-red-400 ml-1">{error}</p>}
@@ -108,9 +102,9 @@ export default function LoginPanel({ onLogin }: LoginPanelProps) {
 
           <button
             type="submit"
-            disabled={isLoading || !email.trim() || !password}
+            disabled={isLoading || !username.trim() || !password}
             className={`w-full relative group overflow-hidden rounded-xl py-3 px-4 font-semibold text-white transition-all duration-200 ${
-              isLoading || !email.trim() || !password
+              isLoading || !username.trim() || !password
                 ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
                 : 'bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-400 hover:to-orange-500 shadow-[0_0_20px_rgba(249,115,22,0.3)]'
             }`}
