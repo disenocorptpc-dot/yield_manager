@@ -8,7 +8,6 @@ import { es } from 'date-fns/locale';
 import {
   PALACE_PROPERTIES,
   PIECE_STATUS_LABELS,
-  RESGUARDO_CATEGORIES,
   type Piece,
   type PieceStatus,
 } from '../types';
@@ -36,17 +35,8 @@ export default function ResguardoView({
 }: ResguardoViewProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | PieceStatus>('ALL');
-  const [catFilter, setCatFilter] = useState('ALL');
   const [selectedPiece, setSelectedPiece] = useState<Piece | null>(null);
   const [isCreating, setIsCreating] = useState(false);
-
-  const categories = useMemo(() => {
-    const s = new Set<string>(RESGUARDO_CATEGORIES);
-    pieces.forEach((p) => {
-      if (p.category) s.add(p.category);
-    });
-    return Array.from(s);
-  }, [pieces]);
 
   const counts = useMemo(() => {
     const c = { total: pieces.length, almacen: 0, taller: 0, propiedad: 0, alerts: 0 };
@@ -64,20 +54,19 @@ export default function ResguardoView({
     return pieces
       .filter((p) => {
         if (statusFilter !== 'ALL' && p.status !== statusFilter) return false;
-        if (catFilter !== 'ALL' && p.category !== catFilter) return false;
         if (search.trim()) {
           const q = search.toLowerCase();
-          const hay = `${p.name} ${p.warehouseId} ${p.location} ${p.category} ${p.property || ''}`.toLowerCase();
+          const hay = `${p.name} ${p.warehouseId} ${p.location} ${p.property || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  }, [pieces, statusFilter, catFilter, search]);
+  }, [pieces, statusFilter, search]);
 
   return (
     <div className="h-full flex flex-col gap-4 overflow-hidden">
-      {/* Top KPI + Filters bar */}
+      {/* Top KPI + Search bar */}
       <div className="flex flex-wrap items-center gap-3 shrink-0">
         <div className="flex items-center gap-2">
           <button
@@ -117,21 +106,10 @@ export default function ResguardoView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar pieza, ID SOLULOGIS..."
-              className="w-56 bg-slate-900/80 border border-white/10 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500"
+              placeholder="Buscar pieza, ID SOLULOGIS, propiedad..."
+              className="w-64 bg-slate-900/80 border border-white/10 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500"
             />
           </div>
-
-          <select
-            value={catFilter}
-            onChange={(e) => setCatFilter(e.target.value)}
-            className="bg-slate-900/80 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-orange-500"
-          >
-            <option value="ALL">Todas las categorías</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
 
           <button
             onClick={() => setIsCreating(true)}
@@ -181,9 +159,6 @@ export default function ResguardoView({
                     >
                       {PIECE_STATUS_LABELS[piece.status]}
                     </span>
-                    <span className="absolute top-2.5 right-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-black/70 text-slate-300 border border-white/10">
-                      {piece.category}
-                    </span>
                     {hasRepairDue && (
                       <span className="absolute bottom-2 right-2 text-[9px] font-bold px-2 py-0.5 rounded bg-red-500/90 text-white flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3" /> Reparación
@@ -196,9 +171,11 @@ export default function ResguardoView({
                       <h3 className="text-sm font-bold text-slate-100 group-hover:text-white leading-snug line-clamp-1">
                         {piece.name}
                       </h3>
-                      <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {piece.location} {piece.property ? `· ${piece.property}` : ''}
-                      </p>
+                      {piece.property && (
+                        <p className="text-[11px] text-emerald-300/90 truncate mt-0.5 flex items-center gap-1">
+                          <Building2 className="w-3 h-3 shrink-0" /> {piece.property}
+                        </p>
+                      )}
                     </div>
 
                     <div className="text-[11px] text-slate-500 space-y-0.5">
@@ -232,7 +209,6 @@ export default function ResguardoView({
       {(selectedPiece || isCreating) && (
         <PieceDetailModal
           piece={selectedPiece}
-          categories={categories}
           onClose={() => {
             setSelectedPiece(null);
             setIsCreating(false);
@@ -255,33 +231,29 @@ export default function ResguardoView({
 
 interface PieceDetailModalProps {
   piece: Piece | null;
-  categories: string[];
   onClose: () => void;
   onSave: (piece: Piece, isNew: boolean) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
-function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: PieceDetailModalProps) {
+function PieceDetailModal({ piece, onClose, onSave, onDelete }: PieceDetailModalProps) {
   const isNew = !piece;
   const [name, setName] = useState(piece?.name || '');
   const [warehouseId, setWarehouseId] = useState(piece?.warehouseId || '');
-  const [category, setCategory] = useState(piece?.category || 'General');
   const [status, setStatus] = useState<PieceStatus>(piece?.status || 'almacen');
-  const [location, setLocation] = useState(piece?.location || 'SOLULOGIS');
-  const [property, setProperty] = useState(piece?.property || '');
   const [dimensions, setDimensions] = useState(piece?.dimensions || '');
   const [weight, setWeight] = useState(piece?.weight || '');
   const [quantity, setQuantity] = useState(piece?.quantity || '1 pza');
   const [modelUrl, setModelUrl] = useState(piece?.modelUrl || '');
   const [repairDate, setRepairDate] = useState(piece?.dates?.repair || '');
   const [propertyDue, setPropertyDue] = useState(piece?.dates?.propertyDue || '');
-  const [imageId, setImageId] = useState(piece?.imageId || '');
+  const [imageId] = useState(piece?.imageId || '');
   const [pendingBase64, setPendingBase64] = useState<string>('');
   const [saving, setSaving] = useState(false);
 
-  // Movement quick form
+  // Movement workflow: property is assigned HERE when moving to Taller or Propiedad
   const [moveTo, setMoveTo] = useState<PieceStatus>(piece?.status || 'almacen');
-  const [moveLoc, setMoveLoc] = useState(piece?.location || '');
+  const [moveProperty, setMoveProperty] = useState(piece?.property || '');
   const [moveNote, setMoveNote] = useState('');
 
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -323,18 +295,26 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
       }
       const now = new Date().toISOString();
       const user = getStoredUser();
-      const history = piece?.history ? [...piece.history] : [
-        { type: 'new' as const, person: user, date: now, notes: `Alta en ${PIECE_STATUS_LABELS[status]} (${location})` },
-      ];
+      const loc =
+        status === 'almacen'
+          ? 'SOLULOGIS'
+          : status === 'taller'
+          ? 'Taller'
+          : piece?.property || 'Propiedad';
+
+      const history = piece?.history
+        ? [...piece.history]
+        : [{ type: 'new' as const, person: user, date: now, notes: `Alta en ${PIECE_STATUS_LABELS[status]}` }];
+
       await onSave(
         {
           id,
           name: name.trim(),
           warehouseId: warehouseId.trim() || 'Sin ID',
-          category,
+          category: piece?.category || '',
           status,
-          location: location.trim() || PIECE_STATUS_LABELS[status],
-          property,
+          location: loc,
+          property: piece?.property || '',
           projectId: piece?.projectId || '',
           dimensions: dimensions.trim(),
           weight: weight.trim(),
@@ -362,7 +342,20 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
     try {
       const now = new Date().toISOString();
       const user = getStoredUser();
-      const loc = moveLoc.trim() || PIECE_STATUS_LABELS[moveTo];
+      const assignedProp = moveTo === 'almacen' ? '' : moveProperty;
+      const loc =
+        moveTo === 'almacen'
+          ? 'SOLULOGIS'
+          : moveTo === 'taller'
+          ? assignedProp
+            ? `Taller (${assignedProp})`
+            : 'Taller'
+          : assignedProp || 'Propiedad';
+
+      const summary =
+        moveNote.trim() ||
+        `Movimiento a ${PIECE_STATUS_LABELS[moveTo]}${assignedProp ? ` — ${assignedProp}` : ''}`;
+
       const nextHistory = [
         ...(piece.history || []),
         {
@@ -372,14 +365,16 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
           location: loc,
           person: user,
           date: now,
-          notes: moveNote.trim() || `Movimiento a ${PIECE_STATUS_LABELS[moveTo]}`,
+          notes: summary,
         },
       ];
+
       await onSave(
         {
           ...piece,
           status: moveTo,
           location: loc,
+          property: assignedProp,
           history: nextHistory,
         },
         false
@@ -399,7 +394,8 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
             <h2 className="text-lg font-bold text-white">{isNew ? 'Alta de Pieza en Resguardo' : piece.name}</h2>
             {!isNew && (
               <p className="text-[11px] text-slate-400 font-mono">
-                {piece.id} · ID SOLULOGIS: {piece.warehouseId}
+                ID SOLULOGIS: {piece.warehouseId || 'Sin ID'} · {PIECE_STATUS_LABELS[piece.status]}
+                {piece.property ? ` · ${piece.property}` : ''}
               </p>
             )}
           </div>
@@ -409,7 +405,7 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
         </div>
 
         <div className="flex-1 overflow-y-auto custom-scrollbar p-6 grid grid-cols-1 md:grid-cols-5 gap-6">
-          {/* Left: Form */}
+          {/* Left: Clean spec form */}
           <form onSubmit={handleSaveData} className="md:col-span-3 space-y-4">
             <div className="flex items-center gap-4">
               <div className="w-24 h-24 rounded-xl bg-slate-950 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
@@ -443,19 +439,9 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
                   type="text"
                   value={warehouseId}
                   onChange={(e) => setWarehouseId(e.target.value)}
-                  placeholder="Ej. 8522864"
+                  placeholder="Ej. 8510904"
                   className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
                 />
-              </div>
-              <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Categoría</label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
-                >
-                  {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
               </div>
               <div>
                 <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Medidas</label>
@@ -463,50 +449,27 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
                   type="text"
                   value={dimensions}
                   onChange={(e) => setDimensions(e.target.value)}
-                  placeholder="120cm x 150cm x 130cm"
+                  placeholder="170cm x 150cm x 200cm"
                   className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Peso</label>
-                  <input
-                    type="text"
-                    value={weight}
-                    onChange={(e) => setWeight(e.target.value)}
-                    placeholder="30 kg"
-                    className="w-full bg-black/40 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Cantidad</label>
-                  <input
-                    type="text"
-                    value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
-                    placeholder="1 pza"
-                    className="w-full bg-black/40 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white"
-                  />
-                </div>
-              </div>
               <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Propiedad asociada</label>
-                <select
-                  value={property}
-                  onChange={(e) => setProperty(e.target.value)}
-                  className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
-                >
-                  <option value="">Sin propiedad fija</option>
-                  {PALACE_PROPERTIES.map((pr) => <option key={pr} value={pr}>{pr}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Ubicación detalle</label>
+                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Peso</label>
                 <input
                   type="text"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="SOLULOGIS / Rack / Lobby..."
+                  value={weight}
+                  onChange={(e) => setWeight(e.target.value)}
+                  placeholder="Ej. 90 kg"
+                  className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Cantidad</label>
+                <input
+                  type="text"
+                  value={quantity}
+                  onChange={(e) => setQuantity(e.target.value)}
+                  placeholder="1 pza"
                   className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
                 />
               </div>
@@ -532,7 +495,7 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
 
             {isNew && (
               <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Ubicación inicial</label>
+                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Dónde ingresa</label>
                 <div className="grid grid-cols-3 gap-2">
                   {(['almacen', 'taller', 'propiedad'] as PieceStatus[]).map((st) => (
                     <button
@@ -606,27 +569,44 @@ function PieceDetailModal({ piece, categories, onClose, onSave, onDelete }: Piec
                 <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
                   <ArrowRightLeft className="w-3.5 h-3.5" /> Registrar Movimiento
                 </h3>
-                <select
-                  value={moveTo}
-                  onChange={(e) => setMoveTo(e.target.value as PieceStatus)}
-                  className="w-full bg-slate-950 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
-                >
-                  <option value="almacen">Almacén SOLULOGIS</option>
-                  <option value="taller">En Taller (Reparación / Ajuste)</option>
-                  <option value="propiedad">En Propiedad / Evento</option>
-                </select>
-                <input
-                  type="text"
-                  value={moveLoc}
-                  onChange={(e) => setMoveLoc(e.target.value)}
-                  placeholder="Ubicación exacta (ej. Moon Cancún Lobby)"
-                  className="w-full bg-slate-950 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
-                />
+                <div>
+                  <label className="block text-[10px] uppercase text-slate-500 mb-1">Destino</label>
+                  <select
+                    value={moveTo}
+                    onChange={(e) => setMoveTo(e.target.value as PieceStatus)}
+                    className="w-full bg-slate-950 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
+                  >
+                    <option value="almacen">Almacén SOLULOGIS</option>
+                    <option value="taller">En Taller (Reparación / Ajuste)</option>
+                    <option value="propiedad">En Propiedad / Evento</option>
+                  </select>
+                </div>
+
+                {moveTo !== 'almacen' && (
+                  <div>
+                    <label className="block text-[10px] uppercase text-slate-500 mb-1">
+                      {moveTo === 'taller' ? 'Propiedad para la que se repara' : 'Propiedad destino'}
+                    </label>
+                    <select
+                      value={moveProperty}
+                      onChange={(e) => setMoveProperty(e.target.value)}
+                      className="w-full bg-slate-950 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
+                    >
+                      <option value="">Seleccionar propiedad...</option>
+                      {PALACE_PROPERTIES.map((pr) => (
+                        <option key={pr} value={pr}>
+                          {pr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <input
                   type="text"
                   value={moveNote}
                   onChange={(e) => setMoveNote(e.target.value)}
-                  placeholder="Nota opcional..."
+                  placeholder="Nota opcional (ej. pintar astas, Lobby Sunrise)..."
                   className="w-full bg-slate-950 border border-white/10 rounded-lg px-3 py-2 text-xs text-white"
                 />
                 <button
